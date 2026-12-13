@@ -34,6 +34,12 @@ details .grid{padding-top:8px}
 .mute{color:var(--mute)}
 dialog{border:0;border-radius:18px;background:var(--bg);color:var(--ink);width:min(92vw,420px)}
 dialog button{margin:8px 6px 0 0}
+select{font:inherit;color:inherit;background:var(--card);border:0;border-radius:12px;padding:12px;width:100%;margin-top:8px}
+dialog input{margin-top:8px}
+#icons{display:grid;grid-template-columns:repeat(6,1fr);gap:4px;margin-top:8px}
+#icons button{margin:0;padding:6px 0;font-size:24px}
+#toast{position:fixed;left:14px;right:14px;bottom:calc(14px + env(safe-area-inset-bottom));max-width:480px;margin:auto;background:var(--ink);color:var(--bg);padding:8px 8px 8px 16px;border-radius:14px;display:flex;justify-content:space-between;align-items:center;gap:8px}
+[hidden]{display:none!important}
 </style>
 </head>
 <body>
@@ -45,10 +51,13 @@ dialog button{margin:8px 6px 0 0}
 <h2>Купить</h2><div id="list" class="grid"></div>
 <p id="empty" class="mute">Список пуст. Выберите продукты в каталоге ниже.</p>
 <section id="doneBox"><h2>Куплено</h2><div id="done" class="grid done"></div><button id="clear">Очистить купленное</button></section>
+<section id="freqBox"><h2>Часто покупаемое</h2><div id="freq" class="grid"></div></section>
 <h2>Каталог</h2><div id="cat"></div>
 </main>
-<dialog id="edit"><h2 id="eName"></h2><input id="eQty" placeholder="Сколько? 2 л, 500 г" maxlength="30"><button id="eSave">Сохранить</button><button id="eDel">Убрать из списка</button></dialog>
+<dialog id="edit"><h2 id="eName"></h2><input id="eQty" placeholder="Сколько? 2 л, 500 г" maxlength="30"><button id="eSave">Сохранить</button><button id="eProd">Изменить товар</button><button id="eDel">Убрать из списка</button></dialog>
 <dialog id="sync"><h2>Общий список</h2><p class="mute">Вставьте адрес базы Firebase или ссылку-приглашение.</p><input id="sUrl" placeholder="https://….firebasedatabase.app"><button id="sOk">Подключить</button><button id="sCopy">Скопировать приглашение</button><button id="sClose">Закрыть</button><p id="sMsg" class="mute"></p></dialog>
+<dialog id="prod"><h2 id="pTitle"></h2><input id="pName" maxlength="40" placeholder="Название" aria-label="Название"><div id="icons"></div><input id="pIcon" maxlength="8" aria-label="Своя иконка" placeholder="Или вставьте своё эмодзи"><select id="pCat" aria-label="Категория"></select><p id="pMsg" role="alert"></p><button id="pSave">Сохранить</button><button id="pDel">Удалить товар</button><button id="pClose">Отмена</button></dialog>
+<div id="toast" hidden><span id="tText"></span><button id="undo">Вернуть</button></div>
 <script>
 // Каталог: название | цвет | «эмодзи Товар», через запятую
 const CATALOG=`Овощи и зелень|#a8e6a1|🥔 Картофель,🥕 Морковь,🧅 Лук,🧄 Чеснок,🍅 Помидоры,🥒 Огурцы,🫑 Перец,🥬 Капуста,🥦 Брокколи,🍆 Баклажаны,🥒 Кабачки,🍄 Грибы,🥬 Салат,🌿 Укроп,🌿 Петрушка
@@ -67,55 +76,113 @@ const CATALOG=`Овощи и зелень|#a8e6a1|🥔 Картофель,🥕 �
 
 const $=id=>document.getElementById(id);
 const load=(k,d)=>{try{return JSON.parse(localStorage.getItem(k))??d}catch{return d}};
-let items=load('items',{}), pending=load('pending',{}), cfg=load('cfg',null), stream;
-const save=()=>{try{localStorage.setItem('items',JSON.stringify(items));localStorage.setItem('pending',JSON.stringify(pending));localStorage.setItem('cfg',JSON.stringify(cfg))}catch{}};
+const db={items:load('items',{}),custom:load('custom',{}),stats:load('stats',{})};
+let pending=load('pending',{}),cfg=load('cfg',null),migrated=load('v2',false),stream,last=[],timer;
+for(const k in pending)if(!k.includes('/')){pending['items/'+k]=pending[k];delete pending[k]}
+const save=()=>{try{for(const[k,v]of Object.entries({...db,pending,cfg,v2:migrated}))localStorage.setItem(k,JSON.stringify(v))}catch{}};
 const idOf=n=>n.toLowerCase().replace(/[.$#\[\]\/]/g,' ').trim();
+const norm=n=>idOf(n).replace(/ё/g,'е').replace(/\s+/g,' ');
+const OTHER={t:'Другое',c:'#d9e2dc',p:[]};
+const cats=()=>[...CATALOG,OTHER].map(c=>({...c,p:[...c.p,...Object.values(db.custom).filter(x=>(CATALOG.some(y=>y.t===x.cat)?x.cat:'Другое')===c.t).map(x=>({n:x.n,e:x.e,c:c.c,own:true}))]}));
+const all=()=>cats().flatMap(c=>c.p);
+const find=n=>all().find(p=>norm(p.n)===norm(n));
 
-function change(id,v){v?items[id]=v:delete items[id];if(cfg)pending[id]=v;save();render();flush()}
-function add(p){const id=idOf(p.n);if(id)change(id,{n:p.n,e:p.e,c:p.c,q:items[id]?.q||'',s:0,t:Date.now()})}
-
+function apply(changes){
+  for(const[kind,id,v]of changes){v?db[kind][id]=v:delete db[kind][id];if(cfg)pending[kind+'/'+id]=v}
+  save();render();flush();
+}
+function act(changes,text){
+  last=changes.map(([k,id])=>[k,id,db[k][id]??null]);apply(changes);
+  $('tText').textContent=text;$('toast').hidden=false;clearTimeout(timer);timer=setTimeout(()=>$('toast').hidden=true,6000);
+}
+$('undo').onclick=()=>{apply(last);$('toast').hidden=true};
+const entry=(p,id)=>({n:p.n,e:p.e,c:p.c,q:db.items[id]?.q||'',s:0,t:Date.now()});
+function add(p){const id=idOf(p.n);apply([['items',id,entry(p,id)]])}
+function mark(id,it){
+  const s=it.s?0:1,changes=[['items',id,{...it,s,t:Date.now()}]];
+  // снятая в течение минуты отметка не считается покупкой
+  if(s||Date.now()-it.t<60000)changes.push(['stats',id,Math.max(0,(db.stats[id]||0)+(s?1:-1))||null]);
+  act(changes,(s?'Куплено: ':'Снова в списке: ')+it.n);
+}
 function tile(p,onTap,qty){
-  const b=document.createElement('button');b.className='tile';b.style.setProperty('--c',/^#\w{6}$/.test(p.c)?p.c:'#d9e2dc');
+  const b=document.createElement('button');b.className='tile';b.style.setProperty('--c',/^#\w{6}$/.test(p.c)?p.c:OTHER.c);
   for(const[tag,txt]of[['b',p.e],['span',p.n],['small',qty]]){const x=document.createElement(tag);x.textContent=txt||'';b.append(x)}
   b.onclick=onTap;return b;
 }
+function cell(b,label,onMore){
+  const d=document.createElement('div'),m=document.createElement('button');d.className='cell';
+  m.className='more';m.textContent='⋯';m.setAttribute('aria-label','Изменить: '+label);m.onclick=onMore;d.append(b,m);return d;
+}
 function render(){
   $('list').replaceChildren();$('done').replaceChildren();
-  Object.entries(items).sort((a,b)=>b[1].t-a[1].t).forEach(([id,it])=>{
-    const cell=document.createElement('div');cell.className='cell';
-    cell.append(tile(it,()=>change(id,{...it,s:it.s?0:1,t:Date.now()}),it.q));
-    const m=document.createElement('button');m.className='more';m.textContent='⋯';m.setAttribute('aria-label','Изменить: '+it.n);
-    m.onclick=()=>{$('edit').dataset.id=id;$('eName').textContent=it.n;$('eQty').value=it.q||'';$('edit').showModal()};
-    cell.append(m);$(it.s?'done':'list').append(cell);
+  Object.entries(db.items).sort((a,b)=>b[1].t-a[1].t).forEach(([id,it])=>{
+    $(it.s?'done':'list').append(cell(tile(it,()=>mark(id,it),it.q),it.n,()=>{
+      $('edit').dataset.id=id;$('eName').textContent=it.n;$('eQty').value=it.q||'';$('eProd').hidden=!db.custom[id];$('edit').showModal()}));
   });
   $('empty').hidden=!!$('list').children.length;$('doneBox').hidden=!$('done').children.length;
   catalog();
 }
 const opened=new Set();
 function catalog(){
-  const q=$('q').value.trim().toLowerCase();$('cat').replaceChildren();
-  const toggle=p=>{const id=idOf(p.n);items[id]&&!items[id].s?change(id,null):add(p)};
-  const mk=p=>{const b=tile(p,()=>{toggle(p);if(q){$('q').value='';catalog()}});if(items[idOf(p.n)]?.s===0)b.classList.add('on');return b};
+  const raw=$('q').value.trim(),q=norm(raw);$('cat').replaceChildren();
+  const mk=p=>{const id=idOf(p.n),on=db.items[id]?.s===0;
+    const b=tile(p,()=>{$('q').value='';on?act([['items',id,null]],'Убрано: '+p.n):add(p)});
+    if(on)b.classList.add('on');return p.own?cell(b,p.n,()=>openProd(id)):b};
+  const top=Object.entries(db.stats).sort((a,b)=>b[1]-a[1]).map(([id])=>all().find(p=>idOf(p.n)===id)).filter(Boolean).slice(0,8);
+  $('freq').replaceChildren(...top.map(mk));$('freqBox').hidden=!top.length||!!q;
   if(q){
     const g=document.createElement('div');g.className='grid';
-    const found=CATALOG.flatMap(c=>c.p).filter(p=>p.n.toLowerCase().includes(q));
-    if(!found.some(p=>p.n.toLowerCase()===q))found.push({n:$('q').value.trim(),e:'🛒',c:'#d9e2dc'});
-    g.append(...found.map(mk));$('cat').append(g);return;
+    g.append(...all().filter(p=>norm(p.n).includes(q)).map(mk));
+    if(!find(raw))g.append(tile({n:'Добавить «'+raw+'»',e:'➕',c:OTHER.c},()=>openProd(null,raw)));
+    $('cat').append(g);return;
   }
-  CATALOG.forEach(c=>{
+  cats().forEach(c=>{
     const d=document.createElement('details'),s=document.createElement('summary'),g=document.createElement('div');
-    d.style.setProperty('--c',c.c);s.textContent=c.p[0].e+' '+c.t;g.className='grid';g.append(...c.p.map(mk));
+    d.style.setProperty('--c',c.c);s.textContent=(c.p[0]?.e||'🛒')+' '+c.t;g.className='grid';g.append(...c.p.map(mk));
     d.open=opened.has(c.t);d.ontoggle=()=>d.open?opened.add(c.t):opened.delete(c.t);
     d.append(s,g);$('cat').append(d);
   });
 }
 
-// Синхронизация через Firebase Realtime Database (REST, без библиотек)
-const api=()=>`${cfg.u}/lists/${cfg.c}/items.json`;
+// Свои товары
+let editing=null;
+for(const e of '🛒 🥫 🍞 🥛 🧀 🥩 🐟 🥕 🍎 🍋 🌿 🍚 🍝 🫙 🍯 🧂 🍫 🍪 ☕ 🧃 🧴 🧻 💊 🐾'.split(' ')){
+  const b=document.createElement('button');b.type='button';b.textContent=e;b.onclick=()=>$('pIcon').value=e;$('icons').append(b)}
+$('pCat').append(...[...CATALOG,OTHER].map(c=>new Option(c.t,c.t)));
+function openProd(id,name){
+  const x=id?db.custom[id]:{n:name,e:'🛒',cat:'Другое'};if(!x)return;editing=id;
+  $('pTitle').textContent=id?'Изменить товар':'Новый товар';$('pName').value=x.n;$('pIcon').value=x.e;$('pCat').value=x.cat;
+  $('pMsg').textContent='';$('pDel').hidden=!id;$('prod').showModal();
+}
+$('pSave').onclick=()=>{
+  const n=$('pName').value.trim(),id=idOf(n),same=find(n),cat=$('pCat').value,e=$('pIcon').value.trim()||'🛒';
+  if(!id)return $('pMsg').textContent='Введите название.';
+  if(same&&idOf(same.n)!==editing)return $('pMsg').textContent='Такой товар уже есть: '+same.n;
+  const c=[...CATALOG,OTHER].find(x=>x.t===cat).c,changes=[['custom',id,{n,e,cat}]];
+  const old=editing?db.items[editing]:null;
+  if(editing&&editing!==id){
+    changes.push(['custom',editing,null],['items',editing,null],['stats',editing,null]);
+    if(db.stats[editing])changes.push(['stats',id,db.stats[editing]]);
+  }
+  if(old)changes.push(['items',id,{...old,n,e,c}]);
+  else if(!editing)changes.push(['items',id,entry({n,e,c},id)]);
+  $('q').value='';$('prod').close();apply(changes);
+};
+$('pDel').onclick=()=>{$('prod').close();act(['custom','items','stats'].map(k=>[k,editing,null]),'Товар удалён')};
+$('pClose').onclick=()=>$('prod').close();
+
+// Товары, добавленные в прежней версии, переносим в «Другое»
+function migrate(){
+  if(migrated)return;migrated=true;
+  apply(Object.entries(db.items).filter(([,it])=>!find(it.n)).map(([id,it])=>['custom',id,{n:it.n,e:it.e,cat:'Другое'}]));
+}
+
+// Синхронизация через Firebase Realtime Database (REST)
+const api=()=>`${cfg.u}/lists/${cfg.c}.json`;
 const offline=()=>$('status').textContent='Нет связи с общим списком. Изменения сохранены и отправятся позже.';
-let busy=false;
+let busy=false,again=false;
 async function flush(){
-  if(!cfg||busy)return;busy=true;
+  if(!cfg)return;if(busy){again=true;return}busy=true;
   try{
     const batch={...pending};
     if(Object.keys(batch).length){
@@ -123,11 +190,13 @@ async function flush(){
       for(const k in batch)if(JSON.stringify(pending[k])===JSON.stringify(batch[k]))delete pending[k];
     }
     const r=await fetch(api());if(!r.ok)throw 0;
-    items=await r.json()||{};
-    for(const k in pending)pending[k]?items[k]=pending[k]:delete items[k];
+    const data=await r.json()||{};
+    for(const k in db)db[k]=data[k]||{};
+    for(const k in pending){const i=k.indexOf('/'),kind=k.slice(0,i),id=k.slice(i+1);pending[k]?db[kind][id]=pending[k]:delete db[kind][id]}
     save();render();$('status').textContent='Список общий, синхронизация включена.';
-  }catch{offline()}
-  busy=false;
+    busy=false;migrate();
+  }catch{busy=false;again=false;offline()}
+  if(again){again=false;flush()}
 }
 function listen(){
   stream?.close();if(!cfg)return;
@@ -143,16 +212,18 @@ function connect(text){
     else next={u:text,c:[...crypto.getRandomValues(new Uint8Array(16))].map(x=>x.toString(16).padStart(2,'0')).join('')};
     const u=new URL(next.u);
     if(u.protocol!=='https:'||!/\.(firebaseio\.com|firebasedatabase\.app)$/.test(u.hostname)||!/^\w{20,}$/.test(next.c))return false;
-    cfg={u:u.origin,c:next.c};pending={...items,...pending};save();listen();return true;
+    cfg={u:u.origin,c:next.c};for(const k in db)for(const id in db[k])pending[k+'/'+id]??=db[k][id];save();listen();return true;
   }catch{return false}
 }
 
 $('q').oninput=catalog;
-$('q').onkeydown=e=>{const v=$('q').value.trim();if(e.key!=='Enter'||!v)return;
-  const p=CATALOG.flatMap(c=>c.p).find(p=>p.n.toLowerCase()===v.toLowerCase());$('q').value='';add(p||{n:v,e:'🛒',c:'#d9e2dc'})};
-$('eSave').onclick=()=>{const id=$('edit').dataset.id;if(items[id])change(id,{...items[id],q:$('eQty').value.trim()});$('edit').close()};
-$('eDel').onclick=()=>{change($('edit').dataset.id,null);$('edit').close()};
-$('clear').onclick=()=>Object.keys(items).filter(k=>items[k].s).forEach(k=>change(k,null));
+$('q').onkeydown=e=>{const v=$('q').value.trim();if(e.key!=='Enter'||!v)return;e.preventDefault();
+  const p=find(v);if(p){$('q').value='';add(p)}else openProd(null,v)};
+const current=()=>$('edit').dataset.id;
+$('eSave').onclick=()=>{const id=current();if(db.items[id])apply([['items',id,{...db.items[id],q:$('eQty').value.trim()}]]);$('edit').close()};
+$('eDel').onclick=()=>{$('edit').close();act([['items',current(),null]],'Убрано из списка')};
+$('eProd').onclick=()=>{$('edit').close();openProd(current())};
+$('clear').onclick=()=>act(Object.keys(db.items).filter(k=>db.items[k].s).map(k=>['items',k,null]),'Купленное очищено');
 $('share').onclick=()=>{$('sMsg').textContent=cfg?'Подключено. Отправьте приглашение второму участнику.':'';$('sync').showModal()};
 $('sOk').onclick=()=>$('sMsg').textContent=connect($('sUrl').value.trim())?'Подключено. Теперь скопируйте приглашение.':'Не похоже на адрес Firebase или приглашение.';
 $('sCopy').onclick=async()=>{if(!cfg)return $('sMsg').textContent='Сначала подключите базу.';
@@ -161,7 +232,7 @@ $('sClose').onclick=()=>$('sync').close();
 window.addEventListener('online',listen);
 document.addEventListener('visibilitychange',()=>{if(!document.hidden)listen()});
 if(location.hash.startsWith('#s=')&&connect(location.href))history.replaceState(null,'',location.pathname);
-render();listen();
+render();if(!cfg)migrate();listen();
 </script>
 </body>
 </html>
