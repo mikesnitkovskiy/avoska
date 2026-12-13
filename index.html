@@ -1,0 +1,167 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<title>Авоська: список покупок</title>
+<link href="https://fonts.googleapis.com/css2?family=Nunito:wght@500;700;900&display=swap" rel="stylesheet">
+<style>
+:root{--bg:#f3f8f2;--card:#fff;--ink:#17392b;--mute:#5d7568;color-scheme:light}
+@media(prefers-color-scheme:dark){:root{--bg:#10201a;--card:#1b3028;--ink:#e9f5ec;--mute:#9cb5a7;color-scheme:dark}}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:500 16px Nunito,system-ui,sans-serif}
+header{background:repeating-linear-gradient(90deg,#e5484d 0 32px,#fff 32px 64px);height:calc(18px + env(safe-area-inset-top))}
+main{max-width:720px;margin:auto;padding:12px 14px calc(40px + env(safe-area-inset-bottom))}
+.top{display:flex;justify-content:space-between;align-items:center}
+h1{margin:6px 0;font-weight:900;font-size:30px}
+h2{font-size:18px;margin:22px 0 8px}
+button,input{font:inherit;color:inherit;border:0;border-radius:12px}
+button{cursor:pointer;background:var(--card);padding:10px 14px;font-weight:700}
+input{width:100%;background:var(--card);padding:13px;border:2px solid #2f9e66}
+:focus-visible{outline:3px solid #f5a623}
+.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(98px,1fr));gap:8px}
+.cell{position:relative;display:grid}
+.tile{background:var(--c);color:#17251d;min-height:96px;padding:8px 4px;line-height:1.15;overflow-wrap:anywhere}
+.tile b{display:block;font-size:34px;font-weight:500}
+.tile small{display:block;font-weight:900}
+.tile.on{box-shadow:inset 0 0 0 4px #17392b}
+.done .tile{opacity:.45;text-decoration:line-through}
+.more{position:absolute;top:2px;right:2px;background:none;color:#17251d;padding:0 8px}
+details{margin-top:8px}
+summary{background:var(--c);color:#17251d;border-radius:14px;padding:14px;font-weight:900;cursor:pointer}
+details .grid{padding-top:8px}
+.mute{color:var(--mute)}
+dialog{border:0;border-radius:18px;background:var(--bg);color:var(--ink);width:min(92vw,420px)}
+dialog button{margin:8px 6px 0 0}
+</style>
+</head>
+<body>
+<header></header>
+<main>
+<div class="top"><h1>Авоська</h1><button id="share">👫 Общий список</button></div>
+<input id="q" placeholder="Что купить? Например, молоко" aria-label="Поиск или новый товар" enterkeyhint="done">
+<p id="status" class="mute" role="status"></p>
+<h2>Купить</h2><div id="list" class="grid"></div>
+<p id="empty" class="mute">Список пуст. Выберите продукты в каталоге ниже.</p>
+<section id="doneBox"><h2>Куплено</h2><div id="done" class="grid done"></div><button id="clear">Очистить купленное</button></section>
+<h2>Каталог</h2><div id="cat"></div>
+</main>
+<dialog id="edit"><h2 id="eName"></h2><input id="eQty" placeholder="Сколько? 2 л, 500 г" maxlength="30"><button id="eSave">Сохранить</button><button id="eDel">Убрать из списка</button></dialog>
+<dialog id="sync"><h2>Общий список</h2><p class="mute">Вставьте адрес базы Firebase или ссылку-приглашение.</p><input id="sUrl" placeholder="https://….firebasedatabase.app"><button id="sOk">Подключить</button><button id="sCopy">Скопировать приглашение</button><button id="sClose">Закрыть</button><p id="sMsg" class="mute"></p></dialog>
+<script>
+// Каталог: название | цвет | «эмодзи Товар», через запятую
+const CATALOG=`Овощи и зелень|#a8e6a1|🥔 Картофель,🥕 Морковь,🧅 Лук,🧄 Чеснок,🍅 Помидоры,🥒 Огурцы,🫑 Перец,🥬 Капуста,🥦 Брокколи,🍆 Баклажаны,🥒 Кабачки,🍄 Грибы,🥬 Салат,🌿 Укроп,🌿 Петрушка
+Фрукты и ягоды|#ffc48c|🍎 Яблоки,🍌 Бананы,🍊 Апельсины,🍊 Мандарины,🍋 Лимоны,🍐 Груши,🍇 Виноград,🍓 Клубника,🫐 Черника,🥝 Киви,🍑 Персики,🍉 Арбуз,🥑 Авокадо
+Молочное и яйца|#bfe3ff|🥛 Молоко,🥛 Кефир,🥣 Йогурт,🥣 Творог,🥣 Сметана,🍶 Сливки,🧈 Масло сливочное,🥚 Яйца
+Сыры|#ffe27a|🧀 Гауда,🧀 Эдам,🧀 Маасдам,🧀 Пармезан,🧀 Моцарелла,🧀 Фета,🧀 Бри,🧀 Творожный сыр
+Мясо и птица|#ffb0b0|🍗 Курица,🍗 Куриное филе,🥩 Говядина,🥩 Свинина,🥩 Фарш,🦃 Индейка,🌭 Сосиски,🥓 Бекон,🍖 Ветчина,🍖 Колбаса
+Рыба и морепродукты|#9fe0da|🐟 Лосось,🐟 Треска,🐟 Сельдь,🐟 Тунец,🦐 Креветки,🦑 Кальмары
+Хлеб и выпечка|#e9c9a0|🍞 Хлеб,🥖 Багет,🥐 Круассаны,🫓 Лаваш,🥯 Булочки
+Бакалея|#f3d9b1|🍚 Рис,🌾 Гречка,🥣 Овсянка,🍝 Макароны,🌾 Мука,🍬 Сахар,🧂 Соль,🫙 Растительное масло,🫒 Оливковое масло,🥫 Томатная паста,🫘 Фасоль,🥫 Консервы,🍯 Мёд,🌶️ Специи
+Напитки|#c9c4ff|💧 Вода,🧃 Сок,☕ Кофе,🍵 Чай,🥤 Лимонад,🍺 Пиво,🍷 Вино
+Сладости и снеки|#ffc2e2|🍫 Шоколад,🍪 Печенье,🍬 Конфеты,🍦 Мороженое,🥜 Орехи,🍟 Чипсы
+Заморозка|#d3efff|🥟 Пельмени,🍕 Пицца,🥦 Замороженные овощи,🍓 Замороженные ягоды
+Дом и гигиена|#d9e2dc|🧻 Туалетная бумага,🧻 Бумажные полотенца,🧼 Мыло,🧴 Шампунь,🪥 Зубная паста,🧽 Губки,🧺 Стиральный порошок,🗑️ Мусорные пакеты`
+.split('\n').map(l=>{const[t,c,p]=l.split('|');return{t,c,p:p.split(',').map(s=>{const i=s.indexOf(' ');return{e:s.slice(0,i),n:s.slice(i+1),c}})}});
+
+const $=id=>document.getElementById(id);
+const load=(k,d)=>{try{return JSON.parse(localStorage.getItem(k))??d}catch{return d}};
+let items=load('items',{}), pending=load('pending',{}), cfg=load('cfg',null), stream;
+const save=()=>{try{localStorage.setItem('items',JSON.stringify(items));localStorage.setItem('pending',JSON.stringify(pending));localStorage.setItem('cfg',JSON.stringify(cfg))}catch{}};
+const idOf=n=>n.toLowerCase().replace(/[.$#\[\]\/]/g,' ').trim();
+
+function change(id,v){v?items[id]=v:delete items[id];if(cfg)pending[id]=v;save();render();flush()}
+function add(p){const id=idOf(p.n);if(id)change(id,{n:p.n,e:p.e,c:p.c,q:items[id]?.q||'',s:0,t:Date.now()})}
+
+function tile(p,onTap,qty){
+  const b=document.createElement('button');b.className='tile';b.style.setProperty('--c',/^#\w{6}$/.test(p.c)?p.c:'#d9e2dc');
+  for(const[tag,txt]of[['b',p.e],['span',p.n],['small',qty]]){const x=document.createElement(tag);x.textContent=txt||'';b.append(x)}
+  b.onclick=onTap;return b;
+}
+function render(){
+  $('list').replaceChildren();$('done').replaceChildren();
+  Object.entries(items).sort((a,b)=>b[1].t-a[1].t).forEach(([id,it])=>{
+    const cell=document.createElement('div');cell.className='cell';
+    cell.append(tile(it,()=>change(id,{...it,s:it.s?0:1,t:Date.now()}),it.q));
+    const m=document.createElement('button');m.className='more';m.textContent='⋯';m.setAttribute('aria-label','Изменить: '+it.n);
+    m.onclick=()=>{$('edit').dataset.id=id;$('eName').textContent=it.n;$('eQty').value=it.q||'';$('edit').showModal()};
+    cell.append(m);$(it.s?'done':'list').append(cell);
+  });
+  $('empty').hidden=!!$('list').children.length;$('doneBox').hidden=!$('done').children.length;
+  catalog();
+}
+const opened=new Set();
+function catalog(){
+  const q=$('q').value.trim().toLowerCase();$('cat').replaceChildren();
+  const toggle=p=>{const id=idOf(p.n);items[id]&&!items[id].s?change(id,null):add(p)};
+  const mk=p=>{const b=tile(p,()=>{toggle(p);if(q){$('q').value='';catalog()}});if(items[idOf(p.n)]?.s===0)b.classList.add('on');return b};
+  if(q){
+    const g=document.createElement('div');g.className='grid';
+    const found=CATALOG.flatMap(c=>c.p).filter(p=>p.n.toLowerCase().includes(q));
+    if(!found.some(p=>p.n.toLowerCase()===q))found.push({n:$('q').value.trim(),e:'🛒',c:'#d9e2dc'});
+    g.append(...found.map(mk));$('cat').append(g);return;
+  }
+  CATALOG.forEach(c=>{
+    const d=document.createElement('details'),s=document.createElement('summary'),g=document.createElement('div');
+    d.style.setProperty('--c',c.c);s.textContent=c.p[0].e+' '+c.t;g.className='grid';g.append(...c.p.map(mk));
+    d.open=opened.has(c.t);d.ontoggle=()=>d.open?opened.add(c.t):opened.delete(c.t);
+    d.append(s,g);$('cat').append(d);
+  });
+}
+
+// Синхронизация через Firebase Realtime Database (REST, без библиотек)
+const api=()=>`${cfg.u}/lists/${cfg.c}/items.json`;
+const offline=()=>$('status').textContent='Нет связи с общим списком. Изменения сохранены и отправятся позже.';
+let busy=false;
+async function flush(){
+  if(!cfg||busy)return;busy=true;
+  try{
+    const batch={...pending};
+    if(Object.keys(batch).length){
+      const r=await fetch(api(),{method:'PATCH',body:JSON.stringify(batch)});if(!r.ok)throw 0;
+      for(const k in batch)if(JSON.stringify(pending[k])===JSON.stringify(batch[k]))delete pending[k];
+    }
+    const r=await fetch(api());if(!r.ok)throw 0;
+    items=await r.json()||{};
+    for(const k in pending)pending[k]?items[k]=pending[k]:delete items[k];
+    save();render();$('status').textContent='Список общий, синхронизация включена.';
+  }catch{offline()}
+  busy=false;
+}
+function listen(){
+  stream?.close();if(!cfg)return;
+  stream=new EventSource(api());
+  stream.addEventListener('put',flush);stream.addEventListener('patch',flush);stream.onerror=offline;
+  flush();
+}
+const invite=()=>location.href.split('#')[0]+'#s='+btoa(JSON.stringify(cfg));
+function connect(text){
+  try{
+    let next;
+    if(text.includes('#s='))next=JSON.parse(atob(text.split('#s=')[1]));
+    else next={u:text,c:[...crypto.getRandomValues(new Uint8Array(16))].map(x=>x.toString(16).padStart(2,'0')).join('')};
+    const u=new URL(next.u);
+    if(u.protocol!=='https:'||!/\.(firebaseio\.com|firebasedatabase\.app)$/.test(u.hostname)||!/^\w{20,}$/.test(next.c))return false;
+    cfg={u:u.origin,c:next.c};pending={...items,...pending};save();listen();return true;
+  }catch{return false}
+}
+
+$('q').oninput=catalog;
+$('q').onkeydown=e=>{const v=$('q').value.trim();if(e.key!=='Enter'||!v)return;
+  const p=CATALOG.flatMap(c=>c.p).find(p=>p.n.toLowerCase()===v.toLowerCase());$('q').value='';add(p||{n:v,e:'🛒',c:'#d9e2dc'})};
+$('eSave').onclick=()=>{const id=$('edit').dataset.id;if(items[id])change(id,{...items[id],q:$('eQty').value.trim()});$('edit').close()};
+$('eDel').onclick=()=>{change($('edit').dataset.id,null);$('edit').close()};
+$('clear').onclick=()=>Object.keys(items).filter(k=>items[k].s).forEach(k=>change(k,null));
+$('share').onclick=()=>{$('sMsg').textContent=cfg?'Подключено. Отправьте приглашение второму участнику.':'';$('sync').showModal()};
+$('sOk').onclick=()=>$('sMsg').textContent=connect($('sUrl').value.trim())?'Подключено. Теперь скопируйте приглашение.':'Не похоже на адрес Firebase или приглашение.';
+$('sCopy').onclick=async()=>{if(!cfg)return $('sMsg').textContent='Сначала подключите базу.';
+  try{await navigator.clipboard.writeText(invite());$('sMsg').textContent='Приглашение скопировано.'}catch{$('sUrl').value=invite()}};
+$('sClose').onclick=()=>$('sync').close();
+window.addEventListener('online',listen);
+document.addEventListener('visibilitychange',()=>{if(!document.hidden)listen()});
+if(location.hash.startsWith('#s=')&&connect(location.href))history.replaceState(null,'',location.pathname);
+render();listen();
+</script>
+</body>
+</html>
