@@ -4,6 +4,8 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="apple-mobile-web-app-capable" content="yes">
+<link rel="apple-touch-icon" href="apple-touch-icon.png">
+<link rel="icon" href="apple-touch-icon.png">
 <title>Авоська: список покупок</title>
 <link href="https://fonts.googleapis.com/css2?family=Nunito:wght@500;700;900&display=swap" rel="stylesheet">
 <style>
@@ -36,10 +38,18 @@ dialog{border:0;border-radius:18px;background:var(--bg);color:var(--ink);width:m
 dialog button{margin:8px 6px 0 0}
 select{font:inherit;color:inherit;background:var(--card);border:0;border-radius:12px;padding:12px;width:100%;margin-top:8px}
 dialog input{margin-top:8px}
-#icons{display:grid;grid-template-columns:repeat(6,1fr);gap:4px;margin-top:8px}
-#icons button{margin:0;padding:6px 0;font-size:24px}
 #toast{position:fixed;left:14px;right:14px;bottom:calc(14px + env(safe-area-inset-bottom));max-width:480px;margin:auto;background:var(--ink);color:var(--bg);padding:8px 8px 8px 16px;border-radius:14px;display:flex;justify-content:space-between;align-items:center;gap:8px}
 [hidden]{display:none!important}
+#buyBox{background:#2f9e6626;border-radius:18px;padding:1px 12px 12px;margin-top:14px}
+#count{float:right;background:#2f9e66;color:#fff;border-radius:12px;padding:0 10px}
+#freq{display:flex;flex-wrap:wrap;gap:8px}
+#freq button{background:none;border:2px dashed var(--mute);border-radius:20px;padding:5px 12px;font-size:14px}
+.icons{max-height:200px;overflow:auto;display:grid;grid-template-columns:repeat(6,1fr);gap:4px;margin-top:8px}
+.icons b{grid-column:1/-1;font-size:13px}
+.icons button,#colors button{margin:0;padding:6px 0;font-size:24px}
+#colors{display:grid;grid-template-columns:repeat(5,1fr);gap:6px;margin-top:8px}
+#colors button{height:36px}
+#colors .on{box-shadow:inset 0 0 0 3px #17251d}
 </style>
 </head>
 <body>
@@ -48,43 +58,47 @@ dialog input{margin-top:8px}
 <div class="top"><h1>Авоська</h1><button id="share">👫 Общий список</button></div>
 <input id="q" placeholder="Что купить? Например, молоко" aria-label="Поиск или новый товар" enterkeyhint="done">
 <p id="status" class="mute" role="status"></p>
-<h2>Купить</h2><div id="list" class="grid"></div>
+<section id="buyBox"><h2>🛒 Купить <span id="count"></span></h2><div id="list" class="grid"></div>
 <p id="empty" class="mute">Список пуст. Выберите продукты в каталоге ниже.</p>
+</section>
 <section id="doneBox"><h2>Куплено</h2><div id="done" class="grid done"></div><button id="clear">Очистить купленное</button></section>
-<section id="freqBox"><h2>Часто покупаемое</h2><div id="freq" class="grid"></div></section>
+<section id="freqBox"><h2>⭐ Часто покупаемое</h2><div id="freq"></div></section>
 <h2>Каталог</h2><div id="cat"></div>
-<p class="mute" style="text-align:center;margin-top:32px">Версия 1.1</p>
+<p class="mute" style="text-align:center;margin-top:32px">Версия 1.2</p>
 </main>
 <dialog id="edit"><h2 id="eName"></h2><input id="eQty" placeholder="Сколько? 2 л, 500 г" maxlength="30"><button id="eSave">Сохранить</button><button id="eProd">Изменить товар</button><button id="eDel">Убрать из списка</button></dialog>
 <dialog id="sync"><h2>Общий список</h2><p class="mute">Вставьте адрес базы Firebase или ссылку-приглашение.</p><input id="sUrl" placeholder="https://….firebasedatabase.app"><button id="sOk">Подключить</button><button id="sCopy">Скопировать приглашение</button><button id="sClose">Закрыть</button><p id="sMsg" class="mute"></p></dialog>
-<dialog id="prod"><h2 id="pTitle"></h2><input id="pName" maxlength="40" placeholder="Название" aria-label="Название"><div id="icons"></div><input id="pIcon" maxlength="8" aria-label="Своя иконка" placeholder="Или вставьте своё эмодзи"><select id="pCat" aria-label="Категория"></select><p id="pMsg" role="alert"></p><button id="pSave">Сохранить</button><button id="pDel">Удалить товар</button><button id="pClose">Отмена</button></dialog>
+<dialog id="prod"><h2 id="pTitle"></h2><input id="pName" maxlength="40" placeholder="Название" aria-label="Название"><div id="icons" class="icons"></div><input id="pIcon" maxlength="8" aria-label="Своя иконка" placeholder="Или вставьте своё эмодзи"><select id="pCat" aria-label="Категория"></select><p id="pMsg" role="alert"></p><button id="pSave">Сохранить</button><button id="pDel">Удалить товар</button><button id="pClose">Отмена</button></dialog>
+<dialog id="catDlg"><h2 id="cTitle"></h2><input id="cName" maxlength="30" placeholder="Название категории" aria-label="Название категории"><div id="cIcons" class="icons"></div><input id="cIcon" maxlength="8" placeholder="Своё эмодзи" aria-label="Иконка"><div id="colors"></div><p id="cMsg" role="alert"></p><button id="cSave">Сохранить</button><button id="cDel">Удалить категорию</button><button id="cClose">Отмена</button></dialog>
 <div id="toast" hidden><span id="tText"></span><button id="undo">Вернуть</button></div>
 <script>
 // Каталог: название | цвет | «эмодзи Товар», через запятую
-const CATALOG=`Овощи и зелень|#a8e6a1|🥔 Картофель,🥕 Морковь,🧅 Лук,🧄 Чеснок,🍅 Помидоры,🥒 Огурцы,🫑 Перец,🥬 Капуста,🥦 Брокколи,🍆 Баклажаны,🥒 Кабачки,🍄 Грибы,🥬 Салат,🌿 Укроп,🌿 Петрушка
+const CATALOG=`Овощи и зелень|#a8e6a1|🥔 Картофель,🥕 Морковь,🧅 Лук,🧄 Чеснок,🍅 Помидоры,🥒 Огурцы,🫑 Перец,🥬 Капуста,🥦 Брокколи,🍆 Баклажаны,🥒 Кабачки,🍄 Грибы,🥗 Салат,🌿 Укроп,🌱 Петрушка
 Фрукты и ягоды|#ffc48c|🍎 Яблоки,🍌 Бананы,🍊 Апельсины,🍊 Мандарины,🍋 Лимоны,🍐 Груши,🍇 Виноград,🍓 Клубника,🫐 Черника,🥝 Киви,🍑 Персики,🍉 Арбуз,🥑 Авокадо
-Молочное и яйца|#bfe3ff|🥛 Молоко,🥛 Кефир,🥣 Йогурт,🥣 Творог,🥣 Сметана,🍶 Сливки,🧈 Масло сливочное,🥚 Яйца
+Молочное и яйца|#bfe3ff|🥛 Молоко,🥛 Кефир,🥣 Йогурт,🥣 Творог,🫙 Сметана,🫗 Сливки,🧈 Масло сливочное,🥚 Яйца
 Сыры|#ffe27a|🧀 Гауда,🧀 Эдам,🧀 Маасдам,🧀 Пармезан,🧀 Моцарелла,🧀 Фета,🧀 Бри,🧀 Творожный сыр
 Мясо и птица|#ffb0b0|🍗 Курица,🍗 Куриное филе,🥩 Говядина,🥩 Свинина,🥩 Фарш,🦃 Индейка,🌭 Сосиски,🥓 Бекон,🍖 Ветчина,🍖 Колбаса
 Рыба и морепродукты|#9fe0da|🐟 Лосось,🐟 Треска,🐟 Сельдь,🐟 Тунец,🦐 Креветки,🦑 Кальмары
 Хлеб и выпечка|#e9c9a0|🍞 Хлеб,🥖 Багет,🥐 Круассаны,🫓 Лаваш,🥯 Булочки
-Бакалея|#f3d9b1|🍚 Рис,🌾 Гречка,🥣 Овсянка,🍝 Макароны,🌾 Мука,🍬 Сахар,🧂 Соль,🫙 Растительное масло,🫒 Оливковое масло,🥫 Томатная паста,🫘 Фасоль,🥫 Консервы,🍯 Мёд,🌶️ Специи
+Бакалея|#f3d9b1|🍚 Рис,🌾 Гречка,🥣 Овсянка,🍝 Макароны,🌾 Мука,🍬 Сахар,🧂 Соль,🌻 Растительное масло,🫒 Оливковое масло,🥫 Томатная паста,🫘 Фасоль,🥫 Консервы,🍯 Мёд,🌶️ Специи
 Напитки|#c9c4ff|💧 Вода,🧃 Сок,☕ Кофе,🍵 Чай,🥤 Лимонад,🍺 Пиво,🍷 Вино
 Сладости и снеки|#ffc2e2|🍫 Шоколад,🍪 Печенье,🍬 Конфеты,🍦 Мороженое,🥜 Орехи,🍟 Чипсы
-Заморозка|#d3efff|🥟 Пельмени,🍕 Пицца,🥦 Замороженные овощи,🍓 Замороженные ягоды
+Заморозка|#d3efff|🥟 Пельмени,🍕 Пицца,🫛 Замороженные овощи,🍓 Замороженные ягоды
 Дом и гигиена|#d9e2dc|🧻 Туалетная бумага,🧻 Бумажные полотенца,🧼 Мыло,🧴 Шампунь,🪥 Зубная паста,🧽 Губки,🧺 Стиральный порошок,🗑️ Мусорные пакеты`
 .split('\n').map(l=>{const[t,c,p]=l.split('|');return{t,c,p:p.split(',').map(s=>{const i=s.indexOf(' ');return{e:s.slice(0,i),n:s.slice(i+1),c}})}});
 
 const $=id=>document.getElementById(id);
 const load=(k,d)=>{try{return JSON.parse(localStorage.getItem(k))??d}catch{return d}};
-const db={items:load('items',{}),custom:load('custom',{}),stats:load('stats',{})};
+const db={items:load('items',{}),custom:load('custom',{}),stats:load('stats',{}),cats:load('cats',{})};
 let pending=load('pending',{}),cfg=load('cfg',null),migrated=load('v2',false),stream,last=[],timer;
 for(const k in pending)if(!k.includes('/')){pending['items/'+k]=pending[k];delete pending[k]}
 const save=()=>{try{for(const[k,v]of Object.entries({...db,pending,cfg,v2:migrated}))localStorage.setItem(k,JSON.stringify(v))}catch{}};
 const idOf=n=>n.toLowerCase().replace(/[.$#\[\]\/]/g,' ').trim();
 const norm=n=>idOf(n).replace(/ё/g,'е').replace(/\s+/g,' ');
 const OTHER={t:'Другое',c:'#d9e2dc',p:[]};
-const cats=()=>[...CATALOG,OTHER].map(c=>({...c,p:[...c.p,...Object.values(db.custom).filter(x=>(CATALOG.some(y=>y.t===x.cat)?x.cat:'Другое')===c.t).map(x=>({n:x.n,e:x.e,c:c.c,own:true}))]}));
+const key=c=>c.id||c.t;
+const baseCats=()=>[...CATALOG,...Object.entries(db.cats).map(([id,x])=>({id,t:x.t,i:x.i,c:x.c,p:[]})),OTHER];
+const cats=()=>{const b=baseCats(),known=new Set(b.map(key));return b.map(c=>({...c,p:[...c.p,...Object.values(db.custom).filter(x=>(known.has(x.cat)?x.cat:'Другое')===key(c)).map(x=>({n:x.n,e:x.e,c:c.c,own:true}))]}))};
 const all=()=>cats().flatMap(c=>c.p);
 const find=n=>all().find(p=>norm(p.n)===norm(n));
 
@@ -120,6 +134,7 @@ function render(){
     $(it.s?'done':'list').append(cell(tile(it,()=>mark(id,it),it.q),it.n,()=>{
       $('edit').dataset.id=id;$('eName').textContent=it.n;$('eQty').value=it.q||'';$('eProd').hidden=!db.custom[id];$('edit').showModal()}));
   });
+  $('count').textContent=Object.values(db.items).filter(x=>!x.s).length;
   $('empty').hidden=!!$('list').children.length;$('doneBox').hidden=!$('done').children.length;
   catalog();
 }
@@ -130,7 +145,8 @@ function catalog(){
     const b=tile(p,()=>{$('q').value='';on?act([['items',id,null]],'Убрано: '+p.n):add(p)});
     if(on)b.classList.add('on');return p.own?cell(b,p.n,()=>openProd(id)):b};
   const top=Object.entries(db.stats).sort((a,b)=>b[1]-a[1]).map(([id])=>all().find(p=>idOf(p.n)===id)).filter(Boolean).slice(0,8);
-  $('freq').replaceChildren(...top.map(mk));$('freqBox').hidden=!top.length||!!q;
+  $('freq').replaceChildren(...top.map(p=>{const id=idOf(p.n),on=db.items[id]?.s===0,b=document.createElement('button');
+    b.textContent=(on?'✓ ':'＋ ')+p.e+' '+p.n;b.onclick=()=>on?act([['items',id,null]],'Убрано: '+p.n):add(p);return b}));$('freqBox').hidden=!top.length||!!q;
   if(q){
     const g=document.createElement('div');g.className='grid';
     g.append(...all().filter(p=>norm(p.n).includes(q)).map(mk));
@@ -139,27 +155,58 @@ function catalog(){
   }
   cats().forEach(c=>{
     const d=document.createElement('details'),s=document.createElement('summary'),g=document.createElement('div');
-    d.style.setProperty('--c',c.c);s.textContent=(c.p[0]?.e||'🛒')+' '+c.t;g.className='grid';g.append(...c.p.map(mk));
+    d.style.setProperty('--c',c.c);s.textContent=(c.i||c.p[0]?.e||'🛒')+' '+c.t;g.className='grid';g.append(...c.p.map(mk));
     d.open=opened.has(c.t);d.ontoggle=()=>d.open?opened.add(c.t):opened.delete(c.t);
-    d.append(s,g);$('cat').append(d);
+    d.append(s,g);if(c.id)d.append(button('✏️ Изменить категорию',()=>openCat(c.id)));$('cat').append(d);
   });
+  $('cat').append(button('➕ Новая категория',()=>openCat()));
 }
 
 // Свои товары
 let editing=null;
-for(const e of '🛒 🥫 🍞 🥛 🧀 🥩 🐟 🥕 🍎 🍋 🌿 🍚 🍝 🫙 🍯 🧂 🍫 🍪 ☕ 🧃 🧴 🧻 💊 🐾'.split(' ')){
-  const b=document.createElement('button');b.type='button';b.textContent=e;b.onclick=()=>$('pIcon').value=e;$('icons').append(b)}
-$('pCat').append(...[...CATALOG,OTHER].map(c=>new Option(c.t,c.t)));
+function button(text,fn){const b=document.createElement('button');b.type='button';b.textContent=text;b.onclick=fn;b.style.marginTop='10px';return b}
+const EMOJI={'Овощи и фрукты':'🍅 🥔 🥕 🧅 🧄 🥒 🫑 🌶️ 🥬 🥦 🍆 🌽 🍄 🥑 🫒 🫛 🫚 🍠 🌿 🌱 🍎 🍏 🍐 🍊 🍋 🍌 🍉 🍇 🍓 🫐 🍈 🍒 🍑 🥭 🍍 🥥 🥝',
+'Молочное, хлеб, мясо, рыба':'🥛 🍼 🧀 🧈 🥚 🍳 🥣 🍞 🥖 🥐 🥯 🫓 🥨 🥞 🧇 🥩 🍖 🍗 🥓 🌭 🍔 🐟 🐠 🦐 🦞 🦀 🦑 🦪',
+'Бакалея и готовое':'🍚 🌾 🌻 🍝 🍜 🍲 🥘 🥗 🍕 🥪 🌮 🌯 🥙 🧆 🥟 🍱 🍣 🍤 🥫 🫙 🫗 🧂 🍯 🥜 🌰',
+'Сладкое и напитки':'🍦 🍫 🍬 🍭 🍪 🍩 🎂 🍰 🧁 🥧 🍮 🍿 💧 🧃 🥤 🧋 ☕ 🍵 🧉 🍺 🍷 🥂 🍸 🥃 🍾 🧊',
+'Дом, аптека, прочее':'🧻 🧼 🧴 🪥 🧽 🧺 🪣 🧹 🗑️ 🧤 🕯️ 💡 🔋 🔌 🪒 🩹 💊 🌡️ 👶 🐱 🐶 🐾 🌷 🪴 🎁 ✏️ 📎 🧵 🔧 🔨 🛒 🛍️ 📦'};
+for(const[box,input]of[['icons','pIcon'],['cIcons','cIcon']])for(const[title,list]of Object.entries(EMOJI)){
+  const t=document.createElement('b');t.textContent=title;$(box).append(t);
+  for(const e of list.split(' ')){const b=button(e,()=>$(input).value=e);b.style.marginTop=0;$(box).append(b)}}
+const fillCats=v=>{$('pCat').replaceChildren(...baseCats().map(c=>new Option(c.t,key(c))),new Option('➕ Новая категория…','+'));$('pCat').value=v;if(!$('pCat').value)$('pCat').value='Другое'};
+$('pCat').onchange=()=>{if($('pCat').value==='+'){fillCats('Другое');openCat(null,true)}};
+
+// Свои категории
+let catId=null,color,fromProd=false;
+const pick=c=>{color=c;for(const b of $('colors').children)b.classList.toggle('on',b.dataset.c===c)};
+for(const c of '#a8e6a1 #ffc48c #bfe3ff #ffe27a #ffb0b0 #9fe0da #c9c4ff #ffc2e2 #f3d9b1 #d9e2dc'.split(' ')){
+  const b=button('',()=>pick(c));b.dataset.c=c;b.style.background=c;b.style.marginTop=0;b.setAttribute('aria-label','Цвет '+c);$('colors').append(b)}
+function openCat(id,inProd){
+  const x=db.cats[id]||{t:'',i:'🛒',c:'#a8e6a1'};catId=id||null;fromProd=!!inProd;
+  $('cTitle').textContent=id?'Изменить категорию':'Новая категория';$('cName').value=x.t;$('cIcon').value=x.i;pick(x.c);
+  $('cMsg').textContent='';$('cDel').hidden=!id;$('catDlg').showModal();
+}
+const recolor=(id,c)=>Object.entries(db.custom).filter(([,x])=>x.cat===id&&db.items[idOf(x.n)]).map(([,x])=>['items',idOf(x.n),{...db.items[idOf(x.n)],c}]);
+$('cSave').onclick=()=>{
+  const t=$('cName').value.trim(),id=catId||'c'+Date.now().toString(36);
+  if(!t)return $('cMsg').textContent='Введите название.';
+  if(baseCats().some(c=>key(c)!==id&&norm(c.t)===norm(t)))return $('cMsg').textContent='Такая категория уже есть.';
+  apply([['cats',id,{t,i:$('cIcon').value.trim()||'🛒',c:color}],...recolor(id,color)]);
+  $('catDlg').close();if(fromProd)fillCats(id);
+};
+$('cDel').onclick=()=>{$('catDlg').close();
+  act([['cats',catId,null],...recolor(catId,OTHER.c),...Object.entries(db.custom).filter(([,x])=>x.cat===catId).map(([k,x])=>['custom',k,{...x,cat:'Другое'}])],'Категория удалена')};
+$('cClose').onclick=()=>$('catDlg').close();
 function openProd(id,name){
   const x=id?db.custom[id]:{n:name,e:'🛒',cat:'Другое'};if(!x)return;editing=id;
-  $('pTitle').textContent=id?'Изменить товар':'Новый товар';$('pName').value=x.n;$('pIcon').value=x.e;$('pCat').value=x.cat;
+  $('pTitle').textContent=id?'Изменить товар':'Новый товар';$('pName').value=x.n;$('pIcon').value=x.e;fillCats(x.cat);
   $('pMsg').textContent='';$('pDel').hidden=!id;$('prod').showModal();
 }
 $('pSave').onclick=()=>{
   const n=$('pName').value.trim(),id=idOf(n),same=find(n),cat=$('pCat').value,e=$('pIcon').value.trim()||'🛒';
   if(!id)return $('pMsg').textContent='Введите название.';
   if(same&&idOf(same.n)!==editing)return $('pMsg').textContent='Такой товар уже есть: '+same.n;
-  const c=[...CATALOG,OTHER].find(x=>x.t===cat).c,changes=[['custom',id,{n,e,cat}]];
+  const c=(baseCats().find(x=>key(x)===cat)||OTHER).c,changes=[['custom',id,{n,e,cat}]];
   const old=editing?db.items[editing]:null;
   if(editing&&editing!==id){
     changes.push(['custom',editing,null],['items',editing,null],['stats',editing,null]);
@@ -234,6 +281,7 @@ window.addEventListener('online',listen);
 document.addEventListener('visibilitychange',()=>{if(!document.hidden)listen()});
 if(location.hash.startsWith('#s=')&&connect(location.href))history.replaceState(null,'',location.pathname);
 render();if(!cfg)migrate();listen();
+if('serviceWorker'in navigator)navigator.serviceWorker.register('sw.js').catch(()=>{});
 </script>
 </body>
 </html>
